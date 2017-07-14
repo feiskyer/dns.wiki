@@ -148,8 +148,8 @@ spec:
       - args:
         - --v=2
         - --logtostderr
-        - --probe=kubedns,127.0.0.1:10053,kubernetes.default.svc.cluster.local,5,A
-        - --probe=dnsmasq,127.0.0.1:53,kubernetes.default.svc.cluster.local,5,A
+        - --probe=kubedns,127.0.0.1:10053,kubernetes.alice.svc.cluster.local,5,A
+        - --probe=dnsmasq,127.0.0.1:53,kubernetes.alice.svc.cluster.local,5,A
         image: stackube/k8s-dns-sidecar-amd64:1.14.4
         imagePullPolicy: IfNotPresent
         livenessProbe:
@@ -180,8 +180,6 @@ spec:
       restartPolicy: Always
       schedulerName: default-scheduler
       securityContext: {}
-      serviceAccount: kube-dns
-      serviceAccountName: kube-dns
       terminationGracePeriodSeconds: 30
       tolerations:
       - effect: NoSchedule
@@ -198,4 +196,20 @@ spec:
 
 ## Notes
 
-ip netns exec qrouter-xxxx iptables -t nat -I PREROUTING -d 10.109.71.152 -p tcp -m comment --comment "default/http: cluster IP" -m tcp --dport 80 -m statistic --mode random --probability 1.0 -j DNAT --to-destination 192.168.1.4:80
+- Must stop kube-proxy on the host
+- Must start stackube-proxy, if not, fix manually by running following commands
+
+```sh
+# dns service
+k8s_ns="alice"
+netns="qrouter-a42fd28e-fc91-49c9-87e6-04f9e094dc12"
+podIP=$(kubectl -n ${k8s_ns} get pod -l k8s-app=kube-dns -o=jsonpath='{.items[0].status.podIP}')
+ip netns exec $netns iptables -t nat -I PREROUTING -d 10.96.0.10 -p tcp -m comment --comment "default/dns: cluster IP" -m tcp --dport 53 -m statistic --mode random --probability 1.0 -j DNAT --to-destination $podIP:53
+ip netns exec $netns iptables -t nat -I PREROUTING -d 10.96.0.10 -p udp -m comment --comment "default/dns: cluster IP" -m udp --dport 53 -m statistic --mode random --probability 1.0 -j DNAT --to-destination $podIP:53
+
+# kubernetes service
+ip netns exec $netns iptables -t nat -I PREROUTING -d 10.96.0.1 -p tcp -m comment --comment "default/dns: cluster IP" -m tcp --dport 443 -m statistic --mode random --probability 1.0 -j DNAT --to-destination 192.168.128.66:6443
+
+# TODO: cluster role bindings for service account
+kubectl create clusterrolebinding ${k8s_ns}-admin2 --serviceaccount=${k8s_ns}:default --clusterrole=cluster-admin --group=${k8s_ns}
+```
