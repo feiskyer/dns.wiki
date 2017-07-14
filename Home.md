@@ -1,4 +1,3 @@
-Welcome to the dns wiki!
 
 ## Build image for stackube
 
